@@ -110,6 +110,22 @@ function runGrader(g, dir) {
   return countFindings(j, g.excludeRulePrefixes);
 }
 
+// Random bytes read as UTF-8 produce many U+FFFD replacement chars and control
+// bytes, and can incidentally match the Arabic block — so a 4 KB blob of noise
+// used to pass the "attempted Arabic" gate and score ~20. Treat a file as binary
+// (not a real Arabic attempt) when >5% of its head is replacement/control chars.
+function looksBinary(src) {
+  if (!src) return false;
+  const n = Math.min(src.length, 4096);
+  if (!n) return false;
+  let bad = 0;
+  for (let i = 0; i < n; i++) {
+    const c = src.charCodeAt(i);
+    if (c === 0xFFFD || c === 0 || (c < 9) || (c > 13 && c < 32)) bad++;
+  }
+  return bad / n > 0.05;
+}
+
 // Inventory a tool's output dir: total gradable files + how many actually contain Arabic.
 function inventory(dir) {
   let files = 0, arabicFiles = 0;
@@ -123,7 +139,7 @@ function inventory(dir) {
       if (!CODE_EXT.has(path.extname(e.name).toLowerCase())) continue;
       files++;
       let src = ''; try { src = fs.readFileSync(full, 'utf8'); } catch {}
-      if (ARABIC.test(src)) arabicFiles++;
+      if (!looksBinary(src) && ARABIC.test(src)) arabicFiles++;
     }
   };
   walk(dir);
@@ -199,11 +215,30 @@ function writeSite(rows) {
   return true;
 }
 
+const HELP = `mizan — RTL / bidi / Arabic-UI correctness benchmark harness
+
+Usage: mizan [outputsDir] [options]
+  outputsDir        directory of <name>/ capture folders (default: ./outputs)
+
+Options:
+  --json            machine-readable results
+  --html            write the leaderboard into site/index.html
+  --min <score>     exit non-zero if the lowest scored row is below <score>
+                    (use in CI to gate on a minimum benchmark score)
+  -h, --help        show this help
+  -v, --version     print the version
+
+Graders: ${GRADERS.map(g => g.id).join(' + ')}. Override each via MIZAN_<ID>_BIN.`;
+
 function main() {
   const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) { console.log(HELP); return; }
+  if (args.includes('--version') || args.includes('-v')) { console.log(require('./package.json').version); return; }
   const asJson = args.includes('--json');
   const asHtml = args.includes('--html');
-  const root = args.find(a => !a.startsWith('--')) || path.join(__dirname, 'outputs');
+  const mi = args.indexOf('--min');
+  const minScore = mi !== -1 ? parseFloat(args[mi + 1]) : null;
+  const root = args.find((a, idx) => !a.startsWith('--') && !(mi !== -1 && idx === mi + 1)) || path.join(__dirname, 'outputs');
 
   const rows = computeLeaderboard(root);
 
@@ -212,9 +247,20 @@ function main() {
     process.exit(0);
   }
 
+  // CI gate: exit non-zero when the lowest scored row is below --min.
+  const gate = () => {
+    if (minScore == null || !Number.isFinite(minScore)) return 0;
+    const scored = rows.filter(r => r.score != null).map(r => r.score);
+    if (scored.length && Math.min(...scored) < minScore) {
+      console.error(`mizan: lowest score ${Math.min(...scored)} is below --min ${minScore}`);
+      return 1;
+    }
+    return 0;
+  };
+
   if (asHtml) console.log(writeSite(rows) ? 'Wrote leaderboard into site/index.html' : 'site/index.html has no LEADERBOARD markers — skipped.');
 
-  if (asJson) { console.log(JSON.stringify({ note: 'Synthetic reference fixtures that self-test the graders — NOT measurements of any named AI tool. To benchmark a real tool, run the prompts through it and grade your own capture.', prompts: PROMPTS, graders: GRADERS.map(g => g.id), rows }, null, 2)); return; }
+  if (asJson) { console.log(JSON.stringify({ note: 'Synthetic reference fixtures that self-test the graders — NOT measurements of any named AI tool. To benchmark a real tool, run the prompts through it and grade your own capture.', prompts: PROMPTS, graders: GRADERS.map(g => g.id), rows }, null, 2)); process.exit(gate()); }
 
   console.log('Mizan — right-to-left / bidi / Arabic-UI correctness benchmark (grader self-test over fixtures)');
   console.log(`(graded by ${GRADERS.map(g => g.id).join(' + ')}; higher score = fewer right-to-left / bidi / Arabic-UI issues)`);
@@ -226,6 +272,7 @@ function main() {
       : r.status;
     console.log(`${s.padStart(4)}  ${r.tool.padEnd(16)} ${note}`);
   }
+  process.exit(gate());
 }
 
 if (require.main === module) main();

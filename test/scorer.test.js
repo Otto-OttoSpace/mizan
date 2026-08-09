@@ -234,3 +234,17 @@ test('an uninstalled lahja degrades to offline (n/a) for that grader, never a si
     assert.notStrictEqual(r.score, null);
   } finally { clearGraders(); }
 });
+
+// --- regression: a blob of random bytes must not pass the Arabic-attempt gate --
+test('binary/random-byte files do not count as an Arabic attempt (gate hole)', () => {
+  const root = sandbox();
+  try {
+    const out = path.join(root, 'junk');
+    fs.mkdirSync(out);
+    // 4 KB of high bytes → read as UTF-8 this is replacement/control noise.
+    fs.writeFileSync(path.join(out, 'x.tsx'), Buffer.from(Array.from({ length: 4096 }, (_, i) => 128 + (i % 128))));
+    const r = grade(out);
+    assert.notStrictEqual(r.status, 'ok', 'a binary blob must not score as a real attempt');
+    assert.ok(r.score === 0 || r.score == null, `binary blob scored ${r.score}, expected 0/na`);
+  } finally { clearGraders(); fs.rmSync(root, { recursive: true, force: true }); }
+});

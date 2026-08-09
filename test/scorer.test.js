@@ -169,6 +169,50 @@ test('lahja findings are normalized and summed into the total (true positive)', 
   } finally { clearGraders(); }
 });
 
+test('lahja hardcoded-* rules are excluded from the composite (they penalize correct Arabic text)', () => {
+  const root = sandbox();
+  try {
+    // Only lahja reports issues; three are hardcoded-* (must be dropped) and one
+    // is an RTL-relevant rule (must count). The other graders are clean.
+    stubGraders(root, {
+      miraat: 'process.stdout.write(JSON.stringify({findings:[]}));',
+      kashida: 'process.stdout.write(JSON.stringify({findings:0}));',
+      daleel: 'process.stdout.write(JSON.stringify({findings:0}));',
+      lahja: 'process.stdout.write(JSON.stringify({findings:4,results:[{rule:"hardcoded-text"},{rule:"hardcoded-text"},{rule:"hardcoded-attr"},{rule:"missing-lang"}]}));process.exit(1);',
+    });
+    const out = path.join(root, 'i18n-arabic-rich');
+    fs.mkdirSync(out);
+    for (let i = 1; i <= 5; i++) {
+      fs.writeFileSync(path.join(out, `${i}.tsx`), 'export default () => <div dir="rtl">مرحبا</div>;');
+    }
+    const r = grade(out);
+    // 3 hardcoded-* findings dropped; only `missing-lang` counts → 1 issue, all 4 graders ran.
+    assert.strictEqual(r.issues, 1);
+    assert.strictEqual(r.graders, 4);
+  } finally { clearGraders(); }
+});
+
+test('a purely-hardcoded (correct, Arabic-rich) capture is not penalized — issues drop to 0', () => {
+  const root = sandbox();
+  try {
+    // lahja reports many hardcoded-text findings (the shape real Arabic-rich UI produces); all excluded.
+    stubGraders(root, {
+      miraat: 'process.stdout.write(JSON.stringify({findings:[]}));',
+      kashida: 'process.stdout.write(JSON.stringify({findings:0}));',
+      daleel: 'process.stdout.write(JSON.stringify({findings:0}));',
+      lahja: 'process.stdout.write(JSON.stringify({findings:20,results:Array.from({length:20},()=>({rule:"hardcoded-text"}))}));process.exit(1);',
+    });
+    const out = path.join(root, 'arabic-rich-clean');
+    fs.mkdirSync(out);
+    for (let i = 1; i <= 5; i++) {
+      fs.writeFileSync(path.join(out, `${i}.tsx`), 'export default () => <div dir="rtl">مرحبا يا عالم</div>;');
+    }
+    const r = grade(out);
+    assert.strictEqual(r.issues, 0, 'inlined Arabic UI text must not count as issues');
+    assert.strictEqual(r.score, 100, 'correct Arabic-rich output must score 100, not be penalized');
+  } finally { clearGraders(); }
+});
+
 test('an uninstalled lahja degrades to offline (n/a) for that grader, never a silent 0', () => {
   const root = sandbox();
   try {

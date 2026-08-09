@@ -36,7 +36,14 @@ const GRADERS = [
   { id: 'miraat',  repo: 'miraat',  was: 'rtlint',    measures: 'right-to-left layout bugs' },
   { id: 'kashida', repo: 'kashida', was: 'arabitype', measures: 'Arabic typography' },
   { id: 'daleel',  repo: 'daleel',  was: 'dls-check', measures: 'DGA / a11y readiness' },
-  { id: 'lahja',   repo: 'lahja',   was: 'i18nlint',  measures: 'i18n / locale correctness' },
+  // lahja measures i18n/locale correctness. Its `hardcoded-*` rules flag inlined
+  // user-facing strings — an i18n-externalization concern that is orthogonal to
+  // RTL/bidi correctness and fires once per Arabic string, so it PENALIZES the
+  // very Arabic-rich, correct output this benchmark exists to reward (it made the
+  // cleanest reference fixture score worst, inverting the whole leaderboard).
+  // Exclude that rule family from the composite while keeping lahja's other,
+  // RTL-relevant i18n signals (e.g. a missing <html lang>). See countFindings.
+  { id: 'lahja',   repo: 'lahja',   was: 'i18nlint',  measures: 'i18n / locale correctness', excludeRulePrefixes: ['hardcoded-'] },
 ];
 
 // --- Scoring knobs ---------------------------------------------------------------------------
@@ -72,8 +79,16 @@ function resolveGrader(g) {
 // Normalize the grader schemas into a plain issue count (bug #3):
 //   miraat/rtlint             → findings is an ARRAY of objects → use its length
 //   kashida / daleel / lahja  → findings is a NUMBER            → use it directly
-function countFindings(j) {
+// When `excludeRulePrefixes` is given AND the grader exposes a per-finding
+// results[] (lahja does), count only the survivors whose rule name does not
+// start with an excluded prefix — this drops lahja's hardcoded-* family, which
+// otherwise penalizes correct Arabic UI text and inverts the benchmark.
+function countFindings(j, excludeRulePrefixes) {
   if (!j || typeof j !== 'object') return 0;
+  if (excludeRulePrefixes && excludeRulePrefixes.length && Array.isArray(j.results)) {
+    return j.results.filter(r => r && typeof r.rule === 'string'
+      && !excludeRulePrefixes.some(p => r.rule.startsWith(p))).length;
+  }
   const f = j.findings;
   if (Array.isArray(f)) return f.length;
   if (typeof f === 'number' && Number.isFinite(f)) return f;
@@ -92,7 +107,7 @@ function runGrader(g, dir) {
   }
   let j;
   try { j = JSON.parse(out); } catch { return null; }
-  return countFindings(j);
+  return countFindings(j, g.excludeRulePrefixes);
 }
 
 // Inventory a tool's output dir: total gradable files + how many actually contain Arabic.
